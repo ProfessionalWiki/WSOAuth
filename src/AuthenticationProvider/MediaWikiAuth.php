@@ -24,10 +24,12 @@ use MediaWiki\OAuthClient\ClientConfig;
 use MediaWiki\OAuthClient\Consumer;
 use MediaWiki\OAuthClient\Exception;
 use MediaWiki\OAuthClient\Token;
+use MediaWiki\Title\Title;
 use MediaWiki\User\UserIdentity;
+use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
 
-class MediaWikiAuth extends AuthProvider {
+class MediaWikiAuth extends AuthProvider implements LoggerAwareInterface {
 
 	/**
 	 * @var Client
@@ -44,6 +46,7 @@ class MediaWikiAuth extends AuthProvider {
 		?string $redirectUri,
 		array $extensionData = []
 	) {
+		global $wgSitename;
 		if ( $authUri === null ) {
 			$message = wfMessage( 'wsoauth-missing-uri' )->parse();
 			throw new ConfigException( $message );
@@ -52,6 +55,10 @@ class MediaWikiAuth extends AuthProvider {
 		$conf = new ClientConfig( $authUri );
 		$conf->setConsumer( new Consumer( $clientId, $clientSecret ) );
 		$conf->setRedirUrl( $conf->endpointURL . "/authenticate&" );
+		$version = \ExtensionRegistry::getInstance()->getAllThings()['WSOAuth']['version'];
+		$conf->setUserAgent( "WSOAuth/$version (https://www.mediawiki.org/wiki/Extension:WSOAuth) "
+			. rawurlencode( $wgSitename ) . " (" . Title::newMainPage()->getCanonicalUrl() . ")"
+		);
 
 		$client = new Client( $conf );
 
@@ -65,7 +72,7 @@ class MediaWikiAuth extends AuthProvider {
 	/**
 	 * @inheritDoc
 	 */
-	public function setLogger( LoggerInterface $logger ) {
+	public function setLogger( LoggerInterface $logger ): void {
 		parent::setLogger( $logger );
 		$this->client->setLogger( $logger );
 	}
@@ -110,11 +117,18 @@ class MediaWikiAuth extends AuthProvider {
 
 			$access_token = new Token( $access_token->key, $access_token->secret );
 			$identity = $this->client->identify( $access_token );
-			$this->logger->debug( 'Identity', [ $identity ] );
+			$this->logger->debug( 'Identity: ' . print_r( $identity, true ) );
 
-			return [
+			$response = [
 				"name" => $identity->username
 			];
+			if ( isset( $identity->realname ) ) {
+				$response['realname'] = $identity->realname;
+			}
+			if ( isset( $identity->email ) ) {
+				$response['email'] = $identity->email;
+			}
+			return $response;
 		} catch ( \Exception $e ) {
 			$this->logger->debug( 'Failed to get user', [ $e->getMessage() ] );
 			return false;
